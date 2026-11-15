@@ -453,6 +453,7 @@
       : 'Spielstände werden hochgeladen …');
     await syncSaves(true);
     if (save && !name) await new Promise(function (r) { setTimeout(r, 2500); });
+    if (window.fonvBlackBox) window.fonvBlackBox.clean('verlassen');
     location.href = './';
   }
   // das Spiel hat sich selbst beendet (Hauptmenü -> Quit): ExitProcess im Protokoll der Engine
@@ -460,6 +461,7 @@
     if (exiting) return;
     exiting = true;
     busy('Spiel beendet – zurück zur App …');
+    if (window.fonvBlackBox) window.fonvBlackBox.clean('beendet');
     syncSaves(true).then(function () { setTimeout(function () { location.href = './'; }, 800); }, function () { location.href = './'; });
   }
 
@@ -509,12 +511,14 @@
         if (/^\[web\] ExitProcess\(/.test(line)) onGameExit();
         if (/device lost|popErrorScope|^gpu: |abort|OOM|out of memory/i.test(line)) {
           if (diag.errs.length < 12) diag.errs.push(line.slice(0, 300));
+          diagErrs.push(line.slice(0, 200));
           if (/device lost/i.test(line)) gpuLostShow(line);
         } else if (!/^\[(vorbis|d3d9|mmio|dsound)\]|^renderer: /.test(line)) { diag.lines.push(line.slice(0, 160)); if (diag.lines.length > 8) diag.lines.shift(); }
+        if (!/GetProcAddress|reservation/.test(line)) { bbLines.push(line.slice(0, 160)); if (bbLines.length > 20) bbLines.shift(); }
         return add.apply(this, arguments);
       };
     }
-    window.addEventListener('error', function (e) { diag.errs.push(String(e.message || e.type).slice(0, 200)); diagTick(true); });
+    window.addEventListener('error', function (e) { diag.errs.push(String(e.message || e.type).slice(0, 200)); diagErrs.push(String(e.message || e.type).slice(0, 200)); diagTick(true); blackBox(); });
     window.addEventListener('unhandledrejection', function (e) {
       var why = String((e.reason && e.reason.message) || e.reason);
       if (diag.errs.length < 12) diag.errs.push(why.slice(0, 200));
@@ -522,8 +526,51 @@
     });
     document.addEventListener('visibilitychange', function () { diagTick(true); });
   }
+  // Wo ist der Spieler? (FalloutNV.exe 1.4.0.525: g_thePlayer 0x11DEA3C, Referenz: Position +0x30, Zelle +0x40;
+  // Zelle: Name +0x1C, Weltraum +0xC0, dessen Name +0x1C) – "Lucky 38 Casino" oder Weltraum "The Strip" mit Koordinaten
+  function where() {
+    var M = window.Module;
+    if (!M || !M.HEAPU8) return null;
+    try {
+      var H = M.HEAPU8, dv = new DataView(H.buffer), u = function (a) { return dv.getUint32(a, true); }, f = function (a) { return dv.getFloat32(a, true); };
+      var str = function (p) { if (!p || p > H.length - 80) return ''; var t = ''; for (var i = 0; i < 80; i++) { var c = H[p + i]; if (!c) break; if (c < 32 || c > 126) return t + '?'; t += String.fromCharCode(c); } return t; };
+      var pl = u(0x011DEA3C);
+      if (!pl || pl > H.length - 0x48) return null;
+      var cell = u(pl + 0x40), out = { x: Math.round(f(pl + 0x30)), y: Math.round(f(pl + 0x34)), z: Math.round(f(pl + 0x38)) };
+      if (cell && cell < H.length - 0xC4) { out.cell = str(u(cell + 0x1C)); var ws = u(cell + 0xC0); out.ws = ws && ws < H.length - 0x20 ? str(u(ws + 0x1C)) : ''; }
+      return out;
+    } catch (e) { return null; }
+  }
+  // Grafik: Anzahl Texturen/Puffer/Pipelines und geschätzter Grafikspeicher der Texturen (MB)
+  function gpuStat() {
+    var r = window.renderer;
+    if (!r || !r.textures) return null;
+    var bytes = 0;
+    try {
+      r.textures.forEach(function (t) {
+        var g = t.gpu; if (!g) return;
+        var fmt = String(g.format || ''), bpp = /^bc1|^bc4/.test(fmt) ? 0.5 : /^bc/.test(fmt) ? 1 : /32float/.test(fmt) ? 16 : /16float|rg32/.test(fmt) ? 8 : 4;
+        bytes += g.width * g.height * (g.depthOrArrayLayers || 1) * bpp * (g.mipLevelCount > 1 ? 1.33 : 1);
+      });
+    } catch (e) { /* egal */ }
+    return { tex: r.textures.size, buf: r.buffers ? r.buffers.size : 0, pipes: r.pipelines ? r.pipelines.size : 0, texMB: Math.round(bytes / 1048576) };
+  }
+  // Flugschreiber (crash.js): alle 2 s der Zustand, damit ein Abbruch ohne Meldung (iPad) beim nächsten Start gemeldet wird
+  var bbLines = [];
+  function blackBox() {
+    var B = window.fonvBlackBox;
+    if (!B || exiting) return;
+    var b = window.fnvBoot || {}, M = window.Module, smp = window.fnvReport && window.fnvReport.samples, last = smp && smp[smp.length - 1];
+    var snap = { v: 1, diag: diag.name, page: location.pathname, s: Math.round((Date.now() - diag.t0) / 1000), stage: b.stage, ready: !!b.ready,
+      fps: last ? last.fps : undefined, hidden: document.hidden, where: where(), gpu: gpuStat(), lines: bbLines.slice(-12), errs: diagErrs.slice(-6),
+      quality: b.quality, local: !!window.fonvLocal, pcb: memGuard.runs || 0, gpuLost: !!gpuLost };
+    try { if (M && M._sbrk) snap.brkMB = Math.round((M._sbrk(0) >>> 0) / 1048576); if (M && M._fnv_heap_used) snap.usedMB = Math.round((M._fnv_heap_used() >>> 0) / 1024); } catch (e) { /* egal */ }
+    var pm = performance.memory; if (pm) snap.jsMB = Math.round(pm.usedJSHeapSize / 1048576);
+    B.beat(snap);
+  }
+  var diagErrs = [];
   function diagTick(force) {
-    if (diag.busy || diag.n > 400) return;
+    if (diag.busy || diag.n > 3000) return;
     var b = window.fnvBoot || {}, P = window.PThread, pm = performance.memory;
     var st = document.getElementById('status');
     var e = {
@@ -538,8 +585,9 @@
     // belegter Spiel-Speicher (Obergrenze des Heaps, sbrk) und offene Musikstücke: zeigt, ob über die Zeit etwas wächst
     try { var Mo = window.Module; if (Mo && Mo._sbrk) e.heapMB = Math.round((Mo._sbrk(0) >>> 0) / 1048576); if (Mo && Mo._fnv_heap_used) e.usedMB = Math.round((Mo._fnv_heap_used() >>> 0) / 1024); if (memGuard.runs) e.pcb = memGuard.runs; } catch (er) { /* egal */ }
     try { if (window.fnvAudio && window.fnvAudio.tracks) e.music = window.fnvAudio.tracks.size; } catch (er) { /* egal */ }
+    e.where = where(); e.gpu = gpuStat();
     e.res = (function () { var c = document.getElementById('screen'); return c ? c.width + 'x' + c.height : ''; })();
-    var sig = [e.text, e.stage, e.mb, e.fail, e.hidden, e.status.replace(/\d+ fps/, 'fps')].join('|');
+    var sig = [e.text, e.stage, e.mb, e.fail, e.hidden, e.status.replace(/\d+ fps/, 'fps'), e.where && (e.where.cell || e.where.ws)].join('|');
     if (!force && sig === diag.sig && !e.errs.length && !e.log.length && diag.n % 6 !== 0) { diag.n++; return; }
     diag.sig = sig;
     diag.n++;
@@ -675,7 +723,12 @@
     btn.addEventListener('click', togglePanel);
     setInterval(function () { syncSaves(); }, 3000);
     document.addEventListener('visibilitychange', onHidden);
-    window.addEventListener('pagehide', function () { syncSaves(true); });
+    window.addEventListener('pagehide', function (e) {
+      syncSaves(true);
+      // Seite wird verlassen (Link, Neu laden, Zurück) – kein Absturz. Nur Hintergrund ohne pagehide bleibt "unsauber".
+      if (window.fonvBlackBox && !e.persisted) window.fonvBlackBox.clean('pagehide');
+    });
+    setInterval(blackBox, 2000);
     if (m !== 'classic') toast(TOUCH ? 'Menü: ☰ oben in der Mitte antippen' : 'Menü: F8 oder Maus an den oberen Rand');
     setInterval(checkAuth, 20000);
     inputInit();

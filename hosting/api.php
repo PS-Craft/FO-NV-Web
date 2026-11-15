@@ -47,6 +47,26 @@ if ($me === null) {
     fail(401, 'Bitte anmelden');
 }
 
+// ---- Absturzberichte (public/crash.js) ------------------------------------------------------------------
+// Jedes Gerät meldet beim nächsten Start, wenn das Spiel davor nicht sauber beendet wurde (am iPad schließt das System
+// einen Tab ohne Meldung). Alle Berichte an einer Stelle: fnv-data/crashes/<Zeit>-<Benutzer>-<Zufall>.json, höchstens 2000.
+if ($route === 'crash' && $method === 'POST') {
+    $raw = (string)file_get_contents('php://input');
+    if (strlen($raw) > 262144) fail(413, 'Bericht zu groß');
+    $in = json_decode($raw, true);
+    if (!is_array($in)) fail(400, 'Bericht ist kein JSON');
+    $dir = cfg()['data'] . '/crashes';
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) fail(500, 'Ordner für Berichte fehlt');
+    $all = glob($dir . '/*.json') ?: [];
+    if (count($all) >= 2000) { sort($all); foreach (array_slice($all, 0, count($all) - 1999) as $old) @unlink($old); }
+    $in['user'] = $me;
+    $in['received'] = gmdate('c');
+    $name = gmdate('Ymd-His') . '-' . preg_replace('/[^A-Za-z0-9_-]/', '_', $me) . '-' . bin2hex(random_bytes(3)) . '.json';
+    if (file_put_contents($dir . '/' . $name, json_encode($in, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), LOCK_EX) === false)
+        fail(500, 'Bericht nicht gespeichert');
+    reply(200, ['ok' => true]);
+}
+
 // ---- eigenes Passwort ändern (Pflicht nach dem ersten Login mit dem Startpasswort) ----------------------
 if ($route === 'account/password' && $method === 'POST') {
     $in = input();

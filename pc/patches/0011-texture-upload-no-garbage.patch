@@ -1,0 +1,72 @@
+diff --git a/web/recomp/renderer.js b/web/recomp/renderer.js
+index 4a092e1..cc80570 100644
+--- a/web/recomp/renderer.js
++++ b/web/recomp/renderer.js
+@@ -51,9 +51,19 @@ function formatInfo(fmt) {
+   }
+ }
+ 
++// One reused output buffer for decoded/converted texture levels: writeTexture copies the data before it returns, so the
++// next level may write into the same memory. Before, every level of every texture loaded made a new array (4-8 times the
++// compressed size on a GPU without BC): entering a building left hundreds of MB of garbage in the page's heap at once,
++// which on an iPad (where the system closes a tab that uses too much memory) came on top of the game's own memory.
++let scratch = new Uint8Array(0);
++function scratchOut(bytes) {
++  if (scratch.length < bytes) scratch = new Uint8Array(Math.max(bytes, Math.min(scratch.length * 2, 16 << 20)));
++  return scratch.subarray(0, bytes);
++}
++
+ // expand 8/16-bit formats to BGRA8
+ function convertPixels(conv, src, w, h, srcRow) {
+-  const out = new Uint8Array(w * h * 4);
++  const out = scratchOut(w * h * 4);
+   for (let y = 0; y < h; y++) {
+     for (let x = 0; x < w; x++) {
+       const o = (y * w + x) * 4;
+@@ -79,7 +89,8 @@ function convertPixels(conv, src, w, h, srcRow) {
+ // src holds ceil(h / 4) rows of blocks, srcRow bytes apart; out is w x h BGRA8, cropped from the 4x4 blocks.
+ // BC4 and BC5 land in red (and green), as bc4-r-unorm / bc5-rg-unorm sample.
+ function decodeBlocks(fourcc, src, w, h, srcRow) {
+-  const out = new Uint8Array(w * h * 4);
++  const out = scratchOut(w * h * 4);
++  out.fill(0);                                   // blocks the data does not cover stay transparent black, not old pixels
+   const bc1 = fourcc === FMT.DXT1, bc2 = fourcc === FMT.DXT2 || fourcc === FMT.DXT3;
+   const bc4 = fourcc === FMT.ATI1, bc5 = fourcc === FMT.ATI2;
+   const blockBytes = bc1 || bc4 ? 8 : 16;
+@@ -431,7 +442,9 @@ export class Renderer {
+     if (this.used.has(id)) this.flush();
+     const lw = Math.max(1, t.w >> level), lh = Math.max(1, t.h >> level);
+     const info = t.info;
+-    let src = data, bpr = rowBytes, cw = ww, ch = hh;
++    // data is a view into the game's shared memory: decoding reads it directly; what goes to the GPU unchanged is
++    // copied first (writeTexture takes no shared memory everywhere)
++    let src = data, bpr = rowBytes, cw = ww, ch = hh, direct = true;
+     if (info.block && t.gpuFormat.startsWith('bc')) {
+       cw = Math.max(4, (ww + 3) & ~3); ch = Math.max(4, (hh + 3) & ~3);
+       // physical size of a small mip may exceed the level: WebGPU accepts the block-rounded extent
+@@ -442,13 +455,14 @@ export class Renderer {
+       cw = Math.min(ww, lw - x); ch = Math.min(hh, lh - y);
+       if (cw <= 0 || ch <= 0) return;
+       src = decodeBlocks(t.fmt >>> 0, data, cw, ch, rowBytes);
+-      bpr = cw * 4;
++      bpr = cw * 4; direct = false;
+     } else if (info.conv) {
+       const slices = t.kind === 2 ? rows / hh : 1;
+       if (slices !== 1) return;
+       src = convertPixels(info.conv, data, ww, hh, rowBytes);
+-      bpr = ww * 4;
++      bpr = ww * 4; direct = false;
+     }
++    if (direct) src = data.slice();
+     const depthOrLayers = t.kind === 2 ? Math.max(1, t.depth >> level) : 1;
+     try {
+       this.dev.queue.writeTexture({ texture: t.gpu, mipLevel: level, origin: [x, y, t.kind === 1 ? face : 0] }, src,
+@@ -1153,7 +1167,7 @@ export class Renderer {
+     switch (op) {
+       case OP.CREATE_TEXTURE: this.createTexture(w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]); break;
+       case OP.DESTROY: this.destroy(w[0]); break;
+-      case OP.UPLOAD_TEXTURE: this.uploadTexture(w, data.slice(36)); break;
++      case OP.UPLOAD_TEXTURE: this.uploadTexture(w, data.subarray(36)); break;
+       case OP.CREATE_BUFFER: this.createBuffer(w[0], w[1], w[2]); break;
+       case OP.UPLOAD_BUFFER: this.uploadBuffer(w[0], w[1], w[2], data.subarray(12)); break;
+       case OP.CREATE_SHADER: this.createShader(w[0], w[1], [...w.subarray(2, 7)].map((x) => x.toString(16).padStart(8, '0')).join('')); break;

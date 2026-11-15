@@ -65,7 +65,7 @@ let game = fs.readFileSync(path.join(recomp, 'index.html'), 'utf8');
 if (!game.includes('</body>')) fail('index.html des Spiels hat kein </body>');
 // Werbeskript der öffentlichen Seite: auf dem privaten Server nicht laden (Datenschutz; COEP blockt es ohnehin)
 game = game.replace(/<script[^>]*adsbygoogle[\s\S]*?<\/script>\s*/g, '');
-game = game.replace('</body>', '<script src="addons.js"></script>\n</body>');
+game = game.replace('</body>', '<script src="crash.js"></script>\n<script src="addons.js"></script>\n</body>');
 // Einstellungen für die Engine, bevor sie startet (FNV_* in der Adresse haben weiter Vorrang):
 // - fonvLocal: der Datenmanager hat das Spiel aufs Gerät geladen und sw.js liefert es aus
 // - Block-Cache der Engine (FNV_FS_CACHE_MB, Standard 256): vom Gerät gelesen braucht es ihn kaum -> 32 MB; das gibt

@@ -107,6 +107,20 @@ return false;`,
     expect((await call(['admin', adminPw], 'me')).json).toMatchObject({ user: 'admin', admin: true, mustChangePassword: false });
   });
 
+  it('Absturzbericht: landet als JSON in data/crashes, mit Benutzer; kein JSON / ohne Anmeldung abgelehnt', async () => {
+    const a: [string, string] = ['admin', adminPw];
+    const r = await call(a, 'crash', { kind: 'crash', report: { where: { cell: 'Lucky 38 Casino' }, usedMB: 1700 } });
+    expect(r.json).toEqual({ ok: true });
+    const dir = path.join(tmp, 'data', 'crashes');
+    const files = fs.readdirSync(dir);
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/^\d{8}-\d{6}-admin-[0-9a-f]{6}\.json$/);
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, files[0]!), 'utf8'));
+    expect(saved).toMatchObject({ kind: 'crash', user: 'admin', report: { where: { cell: 'Lucky 38 Casino' } } });
+    expect((await call(a, 'crash', undefined, 'kein json')).status).toBe(400);
+    expect((await call(null, 'crash', { kind: 'crash' })).status).toBe(401);
+  });
+
   it('POST ohne App-Kennung wird abgelehnt (Schutz vor fremden Seiten)', async () => {
     const r = await fetch(`${BASE}/api/backups/create`, {
       method: 'POST',

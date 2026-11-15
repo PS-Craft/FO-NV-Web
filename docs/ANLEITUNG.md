@@ -154,6 +154,18 @@ Jeder Spieler hat **eigene Spielstände, Backups und DLC-Einstellungen**.
 **Getestet** (ohne echtes Spiel, mit Ersatz-Spielseite): Apache + PHP mit Passwortschutz, 24 Unit-Tests
 (`npm test`) und ein Klick-Test durch die ganze App mit 13 Prüfungen (`tools/e2e-app.cjs`).
 
+## Absturzberichte (automatisch, von jedem Gerät)
+
+- Das Spiel schreibt alle 2 Sekunden einen kleinen "Flugschreiber" in den Speicher des Geräts: Ort (Zelle bzw.
+  Weltraum mit Koordinaten), Bildrate, Spiel- und Browser-Speicher, Texturen/Puffer/Pipelines, die letzten
+  Protokollzeilen, Fehler. Beim regulären Verlassen (☰ → Verlassen, Spiel beenden, Seite wechseln) wird er als
+  "sauber" markiert.
+- Endet das Spiel anders (iPadOS schließt den Tab wegen Speicher, Absturz, Grafik-Ausfall), meldet der nächste Start
+  von App oder Spiel den letzten Stand an den Server: `fnv-data/crashes/<Zeit>-<Benutzer>-<Kennung>.json` (höchstens
+  2000 Berichte, älteste zuerst gelöscht). Ohne Netz bleibt der Bericht auf dem Gerät und geht beim nächsten Mal mit.
+- Zusätzlich gibt es wie bisher das laufende Protokoll je Sitzung unter `<Benutzer>/FONV-Diagnose/` (jetzt mit Ort
+  und Grafik-Werten, und nicht mehr nach ~30 Minuten abgeschnitten).
+
 ## Engine: Stand und eigene Änderungen
 
 `pc/build.ps1` baut die Engine (fnv-web-recomp von SgtMetz) immer vom selben Stand aus: Commit **8f79919**. Darauf
